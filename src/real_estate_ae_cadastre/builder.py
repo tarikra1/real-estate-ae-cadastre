@@ -606,3 +606,136 @@ def generate_jsx(cfg: dict[str, Any]) -> str:
     app.endUndoGroup();
   }}
 }})()
+"""
+
+
+def execute_in_live_ae(jsx_code: str, timeout_sec: float = 12.0) -> dict[str, Any]:
+    temp_root = Path(tempfile.gettempdir())
+    cid = uuid.uuid4().hex[:10]
+    jsx_file = temp_root / f"re_ae_callouts_{cid}.jsx"
+    jsx_file.write_text(jsx_code, encoding="utf-8")
+    jsx_posix = str(jsx_file).replace("\\", "/")
+
+    # Tier 1: Primary <200ms Live CEP Bridge
+    bridge_dir = temp_root / "after-effects-mcp-bridge"
+    hb_file = bridge_dir / "bridge-heartbeat.json"
+    if hb_file.is_file():
+        try:
+            hb = json.loads(hb_file.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            hb = {}
+        if hb.get("state") == "running":
+            t0 = time.perf_counter()
+            cmd_tmp = bridge_dir / f"cmd_{cid}.tmp"
+            cmd_jsx = bridge_dir / f"cmd_{cid}.jsx"
+            res_json = bridge_dir / f"res_{cid}.json"
+            expr = f'(function(){{ try {{ return $.evalFile("{jsx_posix}"); }} catch(e) {{ return JSON.stringify({{ok:false,error:e.toString()}}); }} }})()'
+            cmd_tmp.write_text(expr, encoding="utf-8")
+            os.replace(cmd_tmp, cmd_jsx)
+            deadline = time.perf_counter() + timeout_sec
+            while time.perf_counter() < deadline:
+                if res_json.is_file() and res_json.stat().st_size > 0:
+                    raw = res_json.read_text(encoding="utf-8", errors="replace").strip()
+                    jsx_file.unlink(missing_ok=True)
+                    try:
+                        outer = json.loads(raw)
+                        if isinstance(outer, dict) and "result" in outer and isinstance(outer["result"], str):
+                            inner = json.loads(outer["result"])
+                            inner["bridge"] = "cep-live-tier1"
+                            inner["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+                            return inner
+                        if isinstance(outer, dict):
+                            outer["bridge"] = "cep-live-tier1"
+                            outer["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+                            return outer
+                    except json.JSONDecodeError:
+                        return {"ok": True, "raw": raw, "bridge": "cep-live-tier1"}
+                time.sleep(0.03)
+
+    # Tier 2 Fallback: adobe_turbo.py ae-jsx (AfterFX.exe -r)
+    turbo_script = Path.home() / ".gemini" / "config" / "skills" / "adobe-mcp-turbo" / "scripts" / "adobe_turbo.py"
+    if turbo_script.is_file():
+        proc = subprocess.run(
+            [sys.executable, str(turbo_script), "ae-jsx", "--no-undo", "--file", str(jsx_file)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        jsx_file.unlink(missing_ok=True)
+        try:
+            return json.loads(proc.stdout)
+        except Exception:
+            return {"ok": False, "error": proc.stdout or proc.stderr}
+
+    return {
+        "ok": False,
+        "error": "Neither Live CEP Bridge (%TEMP%/after-effects-mcp-bridge) nor adobe_turbo.py was available.",
+        "saved_jsx": str(jsx_file),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Real Estate After Effects Callouts & Lot Boundary Builder")
+    parser.add_argument("mode", choices=["lot-boundary", "spec-card", "poi-pin", "combo-showcase"])
+    parser.add_argument("--target-comp", default="", help="Existing After Effects composition name to add layers into")
+    parser.add_argument("--new-comp", default="", help="Name of standalone composition to create when --target-comp is omitted")
+    parser.add_argument("--aspect", choices=["9:16", "16:9"], default="9:16", help="Aspect ratio when creating a new composition")
+    parser.add_argument("--fps", type=float, default=24.0)
+    parser.add_argument("--duration", type=float, default=5.0)
+    parser.add_argument("--start-sec", type=float, default=0.0)
+    parser.add_argument("--palette", choices=list(PALETTES.keys()), default="brass")
+    parser.add_argument("--area", default="1,250 M²", help="Primary lot surface readout")
+    parser.add_argument("--subtitle", default="TERRAIN TITRÉ · FAÇADE 28M", help="Secondary parcel subtitle")
+    parser.add_argument("--points", default="", help="Semicolon-separated x,y polygon vertices (e.g. '250,790;830,745;915,1120;185,1165')")
+    parser.add_argument("--attach-track-null", default="", help="Optional 3D Camera Tracker Null layer name to parent lot rig onto")
+    parser.add_argument("--title", default="VILLA CONTEMPORAINE · ANFA", help="Eyebrow property title above spec grid")
+    parser.add_argument("--specs", default="5|CHAMBRES;4|SDB;620 M²|CONSTRUIT;1,100 M²|TERRAIN", help="Semicolon-separated VALUE|LABEL pairs")
+    parser.add_argument("--price", default="14 500 000 MAD · VISITE PRIVÉE", help="Optional closing price / CTA footer")
+    parser.add_argument("--pins", default="780,520|PLAGE PRIVÉE|03 MIN;290,600|ÉCOLE INTERNATIONALE|800 M", help="Semicolon-separated x,y|LABEL|DISTANCE pins")
+    parser.add_argument("--skip-save", action="store_true", help="Do not call app.project.save() after building")
+    parser.add_argument("--dry-run-jsx", default="", help="Write generated ES3 .jsx to this path without executing in After Effects")
+
+    args = parser.parse_args()
+    comp_w, comp_h = (1080, 1920) if args.aspect == "9:16" else (1920, 1080)
+
+    cfg = {
+        "mode": args.mode,
+        "target_comp": args.target_comp,
+        "new_comp": args.new_comp,
+        "comp_w": comp_w,
+        "comp_h": comp_h,
+        "fps": args.fps,
+        "duration": args.duration,
+        "start_sec": args.start_sec,
+        "palette": args.palette,
+        "palette_colors": PALETTES[args.palette],
+        "area": args.area,
+        "subtitle": args.subtitle,
+        "points": parse_points(args.points, comp_w, comp_h),
+        "attach_track_null": args.attach_track_null,
+        "title": args.title,
+        "specs": parse_specs(args.specs),
+        "price": args.price,
+        "pins": parse_pins(args.pins),
+        "skip_save": args.skip_save,
+    }
+
+    jsx_code = generate_jsx(cfg)
+    if args.dry_run_jsx:
+        out_p = Path(args.dry_run_jsx).expanduser().resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(jsx_code, encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        print(json.dumps({"ok": True, "dry_run_jsx": str(out_p), "bytes": len(jsx_code)}, ensure_ascii=False, indent=2))
+        return
+
+    res = execute_in_live_ae(jsx_code)
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    sys.exit(0 if res.get("ok") else 1)
+
+
+if __name__ == "__main__":
+    main()
