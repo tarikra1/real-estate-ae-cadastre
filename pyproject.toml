@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "real-estate-ae-cadastre"
+version = "0.1.0"
+description = 'Zero-dependency ExtendScript (.jsx) motion-graphics compiler for Adobe After Effects generating aerial drone lot-boundary cadastre polygons, architectural spec grids, and POI distance pins.'
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+  {name = "Tarik", email = "209460571+tarikra1@users.noreply.github.com"}
+]
+keywords = ["open-source", "python", "cli", "ai-agents", "multilingual", "media-engineering"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4", "ruff>=0.4"]
+
+[project.scripts]
+re-ae-cadastre = "real_estate_ae_cadastre.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/tarikra1/real-estate-ae-cadastre"
+Repository = "https://github.com/tarikra1/real-estate-ae-cadastre"
+Issues = "https://github.com/tarikra1/real-estate-ae-cadastre/issues"
+Changelog = "https://github.com/tarikra1/real-estate-ae-cadastre/blob/main/CHANGELOG.md"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
