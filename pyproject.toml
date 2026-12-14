@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "real-estate-ae-cadastre"
-version = "0.1.0"
+version = "0.2.0"
 description = 'Zero-dependency ExtendScript (.jsx) motion-graphics compiler for Adobe After Effects generating aerial drone lot-boundary cadastre polygons, architectural spec grids, and POI distance pins.'
 readme = "README.md"
 license = {text = "MIT"}
